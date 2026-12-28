@@ -211,3 +211,25 @@ func TestEveryAuthorizationCodeHasItsOwnID(t *testing.T) {
 		seen[claims.ID] = true
 	}
 }
+
+// Two agents launched in the same second are told apart by their tokens, and
+// one minted before tokens had an ID still works.
+func TestEveryMCPTokenIsItsOwn(t *testing.T) {
+	svc := NewTokenService(TokenConfig{APISecret: "a", MCPSecret: "m"}).(*tokenService)
+	seen := map[string]bool{}
+	for range 3 {
+		token, err := svc.CreateMCPToken("u", wsA, "access")
+		if err != nil || seen[token] {
+			t.Fatalf("minted %q (%v), want a new token", token, err)
+		}
+		seen[token] = true
+		if claims, err := svc.ValidateToken(token); err != nil || claims.ID == "" {
+			t.Fatalf("ValidateToken = %+v, %v; want an ID", claims, err)
+		}
+	}
+
+	older := sign(t, svc.mcpSecret, jwt.MapClaims{"sub": "u", "aud": []string{wsA, "access"}, "wid": wsA})
+	if _, err := svc.ValidateToken(older); err != nil {
+		t.Errorf("a token without an ID: %v", err)
+	}
+}
