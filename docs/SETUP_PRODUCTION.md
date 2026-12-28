@@ -563,7 +563,7 @@ cp .env .env.backup
 ### 5. Network Security
 
 - The server ends TLS itself and needs nothing in front. A load balancer or CDN is optional, and then see [Behind a load balancer or proxy](#behind-a-load-balancer-or-proxy)
-- Rate limiting is on by default: 1200 requests per minute per address, 600 per user and 600 per agent (see [Request limits](#request-limits))
+- Rate limiting is on by default: 1200 requests per minute per address, 600 per user and 600 per agent (see [Request limits](#request-limits)). What one account may create or send has limits of its own, such as 10 tasks a minute (`AGENTRQ_RATELIMIT_*_PER_SECOND` and `_PER_MINUTE`, see [SETUP.md](../SETUP.md)): on a server already running, change them at `/admin/config`, under Rate limit, and restart
 - DDoS protection is on by default: more than 200 requests in a second blocks an address for a minute
 - Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see [Client addresses](#client-addresses))
 - Use firewall rules to restrict non-HTTP(S) traffic

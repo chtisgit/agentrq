@@ -22,7 +22,9 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	svclimit "github.com/agentrq/agentrq/backend/internal/service/ratelimit"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
+	"gopkg.in/yaml.v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -196,6 +198,131 @@ func TestLoadStoresTheConfigThenPrefersIt(t *testing.T) {
 	}
 }
 
+// The limits by action are new fields of a block older servers have stored: the
+// first start of a release with them takes them from env vars, and after that
+// only the admin page changes them.
+func TestARunningServerTakesTheActionLimitsOnce(t *testing.T) {
+	for name, useDB := range configDatabases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			setConfigEnv(t)
+			useDB(t)
+			load := func() Config {
+				t.Helper()
+				cfg, err := Load(bundledConfig(t))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cfg
+			}
+			save := func(c appconfig.Controller, value string) {
+				t.Helper()
+				if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "ratelimit", Value: json.RawMessage(value)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// The row an older release leaves: without the limits by action.
+			older, err := config.NewFS(os.DirFS(olderConfig(t)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(older)
+			if err != nil {
+				t.Fatal(err)
+			}
+			save(cfg.AppConfig, `{"maxPerIP":5000}`)
+			for _, b := range mustList(t, cfg.AppConfig) {
+				if b.Key == "ratelimit" && strings.Contains(string(b.Value), "tasks") {
+					t.Fatalf("the older row has the limits already: %s", b.Value)
+				}
+			}
+			cfg.DB.Close(ctx)
+
+			t.Setenv("AGENTRQ_RATELIMIT_MAX_PER_IP", "7")
+			t.Setenv("AGENTRQ_RATELIMIT_TASKS_PER_MINUTE", "300")
+			cfg = load()
+			if got := cfg.Ratelimit; got.MaxPerIP != 5000 || got.Actions.Tasks != (svclimit.Limit{PerSecond: 1, PerMinute: 300}) {
+				t.Fatalf("the first start with the limits: %+v", got)
+			}
+			cfg.DB.Close(ctx)
+
+			t.Setenv("AGENTRQ_RATELIMIT_TASKS_PER_MINUTE", "400")
+			cfg = load()
+			if got := cfg.Ratelimit.Actions.Tasks.PerMinute; got != 300 {
+				t.Fatalf("an env var changed later: %d a minute, want the stored 300", got)
+			}
+			save(cfg.AppConfig, `{"tasks":{"perSecond":20,"perMinute":500}}`)
+			cfg.DB.Close(ctx)
+
+			cfg = load()
+			defer cfg.DB.Close(ctx)
+			if got := cfg.Ratelimit.Actions; got.Tasks != (svclimit.Limit{PerSecond: 20, PerMinute: 500}) || got.Messages != (svclimit.Limit{PerSecond: 5, PerMinute: 60}) {
+				t.Fatalf("after an admin's save: %+v", got)
+			}
+		})
+	}
+}
+
+// A negative limit from an env var is refused before it is stored: kept, it
+// would stop every later start, whatever the env var says by then.
+func TestANegativeActionLimitIsNeverStored(t *testing.T) {
+	for name, useDB := range configDatabases(t) {
+		t.Run(name, func(t *testing.T) {
+			setConfigEnv(t)
+			useDB(t)
+
+			t.Setenv("AGENTRQ_RATELIMIT_TASKS_PER_MINUTE", "-1")
+			cfg, err := Load(bundledConfig(t))
+			if err == nil {
+				cfg.DB.Close(context.Background())
+				t.Fatal("loaded a negative limit")
+			}
+			if want := "ratelimit.tasks.perMinute: -1 is negative"; !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+
+			t.Setenv("AGENTRQ_RATELIMIT_TASKS_PER_MINUTE", "100")
+			cfg, err = Load(bundledConfig(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cfg.DB.Close(context.Background())
+			if got := cfg.Ratelimit.Actions.Tasks.PerMinute; got != 100 {
+				t.Fatalf("%d a minute after the env var was mended, want 100", got)
+			}
+		})
+	}
+}
+
+// olderConfig is a copy of the server's config from before the limits by
+// action, and names the folder it is in.
+func olderConfig(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "_config"), os.DirFS(filepath.Join("..", "..", "cmd", "server", "_config"))); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "_config", "base.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	block := doc["ratelimit"].(map[string]any)
+	for _, action := range []string{"workspaces", "tasks", "messages", "telemetry", "skillImports"} {
+		delete(block, action)
+	}
+	raw, _ = yaml.Marshal(doc)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // A server set up with the encryption key's old name starts again with the
 // same value under the new one, and reads what it stored.
 func TestLoadTakesTheEncryptionKeyUnderEitherName(t *testing.T) {
@@ -334,6 +461,7 @@ func TestCheckConfig(t *testing.T) {
 		{"auth", `{"apiJwtSecret":""}`, "auth: API JWT secret must be configured"},
 		{"auth", `{"mcpJwtSecret":""}`, "auth: MCP JWT secret must be configured"},
 		{"memory", `{"maxFileSize":-1}`, "memory.maxFileSize: "},
+		{"ratelimit", `{"tasks":{"perMinute":-1}}`, "ratelimit.tasks.perMinute: -1 is negative"},
 		{"hooks", `{"maxPayloadSize":1}`, "hooks.maxPayloadSize"},
 		{"app", `{"drainDelay":"-1s"}`, "app.drainDelay: -1s is negative"},
 		{"app", `{"allowedHosts":"https://example.com"}`, "app.allowedHosts: "},

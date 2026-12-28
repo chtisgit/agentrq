@@ -21,7 +21,7 @@ import (
 func replies(t *testing.T, ctx context.Context, n int) int {
 	t.Helper()
 	e := newTestController(t)
-	e.controller.(*controller).limiter = ratelimit.New()
+	e.controller.(*controller).limiter = ratelimit.New(ratelimit.Limits{Messages: ratelimit.Limit{PerSecond: 5, PerMinute: 60}})
 	var id int64 = 100
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil).AnyTimes()
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing"}, nil).AnyTimes()

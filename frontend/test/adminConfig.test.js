@@ -233,7 +233,7 @@ describe('AdminConfigView', () => {
   it('has the unit beside a number, and says in the field what leaving it empty means', async () => {
     const saved = { maxSessions: 0 }
     const seen = serve({
-      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'machines', value: { maxSessions: 8 } }, { key: 'ratelimit', value: { maxPerIP: 0, window: '60s' } }] }, 200]],
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'machines', value: { maxSessions: 8 } }, { key: 'ratelimit', value: { maxPerIP: 0, window: '60s', skillImports: { perSecond: 1, perMinute: 0 } } }] }, 200]],
       [`PUT ${CONFIGS}/machines`]: [[{ key: 'machines', value: saved }, 200]],
     })
     const el = await mount()
@@ -269,6 +269,10 @@ describe('AdminConfigView', () => {
     await openTab(el, 'ratelimit')
     expect([q(el, 'config-ratelimit.maxPerIP').value, q(el, 'config-ratelimit.maxPerIP').placeholder]).toEqual(['0', ''])
     expect(q(el, 'config-ratelimit.window').parentElement.className).toContain('w-28')
+    // The limits by action are groups, where 0 is no cap.
+    expect(q(el, 'config-group').textContent).toContain('Skill imports')
+    expect(q(el, 'config-ratelimit.skillImports.perSecond').value).toBe('1')
+    expect([q(el, 'config-ratelimit.skillImports.perMinute').value, q(el, 'config-ratelimit.skillImports.perMinute').placeholder]).toEqual(['', 'No cap'])
   })
 
   it('describes each block, group and setting in a line linked to its field', async () => {

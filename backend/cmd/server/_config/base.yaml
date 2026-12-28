@@ -159,6 +159,24 @@ ratelimit:
   maxPerAgent: ${AGENTRQ_RATELIMIT_MAX_PER_AGENT:0}
   maxPerUserAgents: ${AGENTRQ_RATELIMIT_MAX_PER_USER_AGENTS:0}
   window: ${AGENTRQ_RATELIMIT_WINDOW:60s}
+  # What one account may do in a second and in any 60 seconds; 0 is no cap.
+  # These hold with enabled: false too. A fork counts as what it makes. Each
+  # skill import downloads a repository, on GitHub API calls all accounts share.
+  workspaces:
+    perSecond: ${AGENTRQ_RATELIMIT_WORKSPACES_PER_SECOND:1}
+    perMinute: ${AGENTRQ_RATELIMIT_WORKSPACES_PER_MINUTE:2}
+  tasks:
+    perSecond: ${AGENTRQ_RATELIMIT_TASKS_PER_SECOND:1}
+    perMinute: ${AGENTRQ_RATELIMIT_TASKS_PER_MINUTE:10}
+  messages:
+    perSecond: ${AGENTRQ_RATELIMIT_MESSAGES_PER_SECOND:5}
+    perMinute: ${AGENTRQ_RATELIMIT_MESSAGES_PER_MINUTE:60}
+  telemetry:
+    perSecond: ${AGENTRQ_RATELIMIT_TELEMETRY_PER_SECOND:5}
+    perMinute: ${AGENTRQ_RATELIMIT_TELEMETRY_PER_MINUTE:60}
+  skillImports:
+    perSecond: ${AGENTRQ_RATELIMIT_SKILL_IMPORTS_PER_SECOND:1}
+    perMinute: ${AGENTRQ_RATELIMIT_SKILL_IMPORTS_PER_MINUTE:5}
 
 # Who the throttles count. The header is believed only from these proxies
 # (comma-separated CIDRs or addresses); empty believes no header, and every

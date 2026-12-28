@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/app"
 	"github.com/agentrq/agentrq/backend/internal/repository/postgres"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/ratelimit"
 )
 
 // The binary carries what the server used to read from beside it.
@@ -99,6 +101,13 @@ func TestLoadConfigTakesTheEnv(t *testing.T) {
 	if !cfg.Ratelimit.Enabled || cfg.Ratelimit.MaxPerIP != 1200 || cfg.Ratelimit.MaxPerUser != 600 || cfg.Ratelimit.Window != time.Minute {
 		t.Errorf("ratelimit = %+v", cfg.Ratelimit)
 	}
+	if want := (ratelimit.Limits{
+		Workspaces: ratelimit.Limit{PerSecond: 1, PerMinute: 2}, Tasks: ratelimit.Limit{PerSecond: 1, PerMinute: 10},
+		Messages: ratelimit.Limit{PerSecond: 5, PerMinute: 60}, Telemetry: ratelimit.Limit{PerSecond: 5, PerMinute: 60},
+		SkillImports: ratelimit.Limit{PerSecond: 1, PerMinute: 5},
+	}); cfg.Ratelimit.Actions != want {
+		t.Errorf("limits by action = %+v", cfg.Ratelimit.Actions)
+	}
 	if cfg.Network.TrustedProxies != "10.0.0.0/8" || cfg.Network.ClientIPHeader != "X-Forwarded-For" || cfg.MCP.OpenAIAppsChallenge != "challenge" {
 		t.Errorf("network = %+v, mcp = %+v", cfg.Network, cfg.MCP)
 	}
@@ -114,6 +123,29 @@ func TestLoadConfigTakesTheEnv(t *testing.T) {
 type failing struct{ config.Service }
 
 func (failing) Populate(string, any) error { return errors.New("bad yaml") }
+
+// Each limit by action has an env var of its own.
+func TestLoadConfigTakesTheActionLimits(t *testing.T) {
+	t.Setenv("ENV", "development")
+	for i, name := range []string{"WORKSPACES", "TASKS", "MESSAGES", "TELEMETRY", "SKILL_IMPORTS"} {
+		t.Setenv("AGENTRQ_RATELIMIT_"+name+"_PER_SECOND", strconv.Itoa(300+i))
+		t.Setenv("AGENTRQ_RATELIMIT_"+name+"_PER_MINUTE", strconv.Itoa(1000+i))
+	}
+	svc, err := config.NewFS(bundled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := app.LoadConfig(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.Ratelimit.Actions
+	for i, got := range []ratelimit.Limit{a.Workspaces, a.Tasks, a.Messages, a.Telemetry, a.SkillImports} {
+		if got != (ratelimit.Limit{PerSecond: 300 + i, PerMinute: 1000 + i}) {
+			t.Errorf("limit %d = %+v", i, got)
+		}
+	}
+}
 
 func TestLoadConfigNamesTheBadBlock(t *testing.T) {
 	if _, err := app.LoadConfig(failing{}); err == nil || !strings.HasSuffix(err.Error(), ": bad yaml") {

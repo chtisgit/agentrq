@@ -81,6 +81,11 @@ func Load(cfgSvc config.Service) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	// Before anything is stored: a negative limit kept in the database would
+	// stop every later start, whatever the env var says by then.
+	if err := yamlCfg.Ratelimit.Actions.Check(); err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
 	db, err := openMigratedDatabase(cfgSvc)
 	if err != nil {
 		return Config{}, err

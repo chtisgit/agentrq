@@ -213,6 +213,8 @@ type (
 			MaxPerAgent      int           `yaml:"maxPerAgent"`
 			MaxPerUserAgents int           `yaml:"maxPerUserAgents"`
 			Window           time.Duration `yaml:"window"`
+			// What one account may do, whether or not Enabled.
+			Actions svclimit.Limits `yaml:",inline"`
 		} `yaml:"ratelimit"`
 		// The proxies whose client-address header is believed, and that header.
 		Network struct {
@@ -646,7 +648,7 @@ func New(cfg Config) (*App, error) {
 		CurrentAccount: accountIDs.CurrentBase62,
 	})
 
-	rateLimiter, gitSyncDelay, recheckEvery := svclimit.New(), time.Duration(0), time.Duration(0)
+	rateLimiter, gitSyncDelay, recheckEvery := svclimit.New(cfg.Ratelimit.Actions), time.Duration(0), time.Duration(0)
 	if cfg.InTest {
 		rateLimiter, gitSyncDelay, recheckEvery = nil, time.Millisecond, 50*time.Millisecond
 	}
@@ -2178,7 +2180,7 @@ func checkLimits(cfg Config) error {
 	case cfg.Account.ImportFilesMaxMB < 0:
 		return fmt.Errorf("account.importFilesMaxMb: %d is negative", cfg.Account.ImportFilesMaxMB)
 	}
-	return nil
+	return cfg.Ratelimit.Actions.Check()
 }
 
 // effectiveCookieSecure is the auth cookie's Secure flag: app.cookieSecure
