@@ -98,6 +98,16 @@ AGENTRQ_RATELIMIT_ENABLED=true
 AGENTRQ_RATELIMIT_MAX_PER_IP=1200
 AGENTRQ_RATELIMIT_MAX_PER_USER=600
 AGENTRQ_RATELIMIT_WINDOW=60s
+AGENTRQ_RATELIMIT_WORKSPACES_PER_SECOND=1
+AGENTRQ_RATELIMIT_WORKSPACES_PER_MINUTE=2
+AGENTRQ_RATELIMIT_TASKS_PER_SECOND=1
+AGENTRQ_RATELIMIT_TASKS_PER_MINUTE=10
+AGENTRQ_RATELIMIT_MESSAGES_PER_SECOND=5
+AGENTRQ_RATELIMIT_MESSAGES_PER_MINUTE=60
+AGENTRQ_RATELIMIT_TELEMETRY_PER_SECOND=5
+AGENTRQ_RATELIMIT_TELEMETRY_PER_MINUTE=60
+AGENTRQ_RATELIMIT_SKILL_IMPORTS_PER_SECOND=1
+AGENTRQ_RATELIMIT_SKILL_IMPORTS_PER_MINUTE=5
 AGENTRQ_TRUSTED_PROXIES=
 AGENTRQ_CLIENT_IP_HEADER=X-Real-IP
 ```
@@ -401,9 +411,19 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_DDOS_ENABLED` | No | `true` | Enable DDoS protection |
 | `AGENTRQ_DDOS_MAX_REQ_PER_SEC` | No | `200` | Max requests per second per address before blocking |
 | `AGENTRQ_DDOS_BLOCK_DURATION` | No | `1m` | How long to block offending IPs |
-| `AGENTRQ_RATELIMIT_ENABLED` | No | `true` | Enable rate limiting |
+| `AGENTRQ_RATELIMIT_ENABLED` | No | `true` | Limit requests per IP and per user. The `_PER_SECOND` and `_PER_MINUTE` limits below hold either way. In those `0` is no cap, and they are read at the first start of a release that has them: after it, change them at `/admin/config`, under Rate limit, and restart |
 | `AGENTRQ_RATELIMIT_MAX_PER_IP` | No | `1200` | Max requests per window per IP |
 | `AGENTRQ_RATELIMIT_MAX_PER_USER` | No | `600` | Max requests per window per user |
 | `AGENTRQ_RATELIMIT_WINDOW` | No | `60s` | Rate limit window duration |
+| `AGENTRQ_RATELIMIT_WORKSPACES_PER_SECOND` | No | `1` | Workspaces one account may create or fork in a second |
+| `AGENTRQ_RATELIMIT_WORKSPACES_PER_MINUTE` | No | `2` | The same, in any 60 seconds |
+| `AGENTRQ_RATELIMIT_TASKS_PER_SECOND` | No | `1` | Tasks one account may create or fork in a second |
+| `AGENTRQ_RATELIMIT_TASKS_PER_MINUTE` | No | `10` | The same, in any 60 seconds |
+| `AGENTRQ_RATELIMIT_MESSAGES_PER_SECOND` | No | `5` | Messages and replies one account may send in a second; replies from Slack are not counted |
+| `AGENTRQ_RATELIMIT_MESSAGES_PER_MINUTE` | No | `60` | The same, in any 60 seconds |
+| `AGENTRQ_RATELIMIT_TELEMETRY_PER_SECOND` | No | `5` | Interface actions one account's browsers may report in a second |
+| `AGENTRQ_RATELIMIT_TELEMETRY_PER_MINUTE` | No | `60` | The same, in any 60 seconds |
+| `AGENTRQ_RATELIMIT_SKILL_IMPORTS_PER_SECOND` | No | `1` | Skill imports one account may start in a second |
+| `AGENTRQ_RATELIMIT_SKILL_IMPORTS_PER_MINUTE` | No | `5` | The same, in any 60 seconds |
 | `AGENTRQ_TRUSTED_PROXIES` | No | *(empty)* | Proxies whose client-address header is believed, as comma-separated CIDRs or addresses. Empty believes none, and every client is the address that connected |
 | `AGENTRQ_CLIENT_IP_HEADER` | No | `X-Real-IP` | The header a trusted proxy names the client in: `X-Real-IP`, `X-Forwarded-For` (read from the right) or `CF-Connecting-IP` |

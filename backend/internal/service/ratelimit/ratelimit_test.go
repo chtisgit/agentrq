@@ -10,8 +10,14 @@ import (
 	"time"
 )
 
+// defaults are the limits base.yaml has; cmd/server's test holds it to them.
+var defaults = Limits{
+	Workspaces: Limit{1, 2}, Tasks: Limit{1, 10}, Messages: Limit{5, 60},
+	Telemetry: Limit{5, 60}, SkillImports: Limit{1, 5},
+}
+
 func TestLimiter_AllowWorkspace(t *testing.T) {
-	l := New()
+	l := New(defaults)
 	userID := int64(42)
 
 	if !l.AllowWorkspace(userID) {
@@ -30,7 +36,7 @@ func TestLimiter_AllowWorkspace(t *testing.T) {
 }
 
 func TestLimiter_AllowWorkspace_MinuteLimit(t *testing.T) {
-	l := New()
+	l := New(defaults)
 	userID := int64(4242)
 
 	// Max 2 per minute:
@@ -52,7 +58,7 @@ func TestLimiter_AllowWorkspace_MinuteLimit(t *testing.T) {
 }
 
 func TestLimiter_AllowTask(t *testing.T) {
-	l := New()
+	l := New(defaults)
 	userID := int64(43)
 
 	if !l.AllowTask(userID) {
@@ -74,6 +80,7 @@ func TestLimiter_AllowTask_MinuteLimit(t *testing.T) {
 	userID := int64(4343)
 
 	lim := &limiter{
+		limits:            defaults,
 		workspaceRequests: make(map[int64]*rotatingBucket),
 		taskRequests:      make(map[int64]*rotatingBucket),
 		messageRequests:   make(map[int64]*rotatingBucket),
@@ -92,7 +99,7 @@ func TestLimiter_AllowTask_MinuteLimit(t *testing.T) {
 }
 
 func TestLimiter_AllowMessage_SecondAndMinuteWindow(t *testing.T) {
-	l := New()
+	l := New(defaults)
 	userID := int64(100)
 
 	// 5 requests allowed per second
@@ -119,6 +126,7 @@ func TestLimiter_AllowMessage_SecondAndMinuteWindow(t *testing.T) {
 
 func TestLimiter_AllowMessage_MinuteLimit(t *testing.T) {
 	l := &limiter{
+		limits:            defaults,
 		workspaceRequests: make(map[int64]*rotatingBucket),
 		taskRequests:      make(map[int64]*rotatingBucket),
 		messageRequests:   make(map[int64]*rotatingBucket),
@@ -141,7 +149,7 @@ func TestLimiter_AllowMessage_MinuteLimit(t *testing.T) {
 }
 
 func TestLimiter_ThreadSafety(t *testing.T) {
-	l := New()
+	l := New(defaults)
 	var wg sync.WaitGroup
 	numWorkers := 50
 	requestsPerWorker := 100
@@ -172,18 +180,18 @@ func TestTelemetryAllowsTenPerMinute(t *testing.T) {
 
 	// One per second for ten seconds: all ten fit the minute's budget.
 	for i := 0; i < 10; i++ {
-		if !allow(rb, int64(i), 2, 10) {
+		if !allow(rb, int64(i), Limit{2, 10}) {
 			t.Fatalf("call %d within the minute should be allowed", i+1)
 		}
 	}
 
-	if allow(rb, 10, 2, 10) {
+	if allow(rb, 10, Limit{2, 10}) {
 		t.Error("the 11th call within the same minute must be blocked")
 	}
 
 	// Once the first second ages out of the rolling window its slot frees up,
 	// so the cap throttles rather than locks the user out for good.
-	if !allow(rb, 60, 2, 10) {
+	if !allow(rb, 60, Limit{2, 10}) {
 		t.Error("a call after the window rolled should be allowed again")
 	}
 }
@@ -194,11 +202,11 @@ func TestTelemetryAllowsABurstInOneSecondButNotBeyondIt(t *testing.T) {
 	rb := &rotatingBucket{}
 
 	for i := 0; i < 5; i++ {
-		if !allow(rb, 100, 5, 60) {
+		if !allow(rb, 100, Limit{5, 60}) {
 			t.Fatalf("call %d in the same second should be allowed", i+1)
 		}
 	}
-	if allow(rb, 100, 5, 60) {
+	if allow(rb, 100, Limit{5, 60}) {
 		t.Error("a sixth call in the same second must be blocked")
 	}
 }
@@ -215,7 +223,7 @@ func TestTelemetryBudgetFitsAMinuteOfInterfaceUse(t *testing.T) {
 	allowed := 0
 	for second := 0; second < 30; second++ {
 		for i := 0; i < 2; i++ {
-			if allow(rb, int64(100+second), 5, 60) {
+			if allow(rb, int64(100+second), Limit{5, 60}) {
 				allowed++
 			}
 		}
@@ -227,7 +235,7 @@ func TestTelemetryBudgetFitsAMinuteOfInterfaceUse(t *testing.T) {
 }
 
 func TestLimiterExposesTelemetryBucketSeparately(t *testing.T) {
-	l := New()
+	l := New(defaults)
 	userID := int64(9911)
 
 	if !l.AllowTelemetry(userID) {
@@ -240,11 +248,70 @@ func TestLimiterExposesTelemetryBucketSeparately(t *testing.T) {
 }
 
 func TestLimiter_AllowSkillImport(t *testing.T) {
-	l := New()
+	l := New(defaults)
 	if !l.AllowSkillImport(7) || l.AllowSkillImport(7) {
 		t.Fatal("want one import a second")
 	}
 	if !l.AllowSkillImport(8) {
 		t.Error("each user has their own budget")
+	}
+}
+
+func TestEachActionTakesItsOwnLimit(t *testing.T) {
+	l := New(Limits{Workspaces: Limit{0, 1}, Tasks: Limit{0, 2}, Messages: Limit{0, 3}, Telemetry: Limit{0, 4}, SkillImports: Limit{0, 5}})
+	for i, action := range []func(int64) bool{l.AllowWorkspace, l.AllowTask, l.AllowMessage, l.AllowTelemetry, l.AllowSkillImport} {
+		allowed := 0
+		for range 10 {
+			if action(1) {
+				allowed++
+			}
+		}
+		if allowed != i+1 {
+			t.Errorf("action %d: %d allowed, want %d", i, allowed, i+1)
+		}
+	}
+}
+
+// A count past 255 once wrapped to 0, and so did the limit.
+func TestLimitsAbove255(t *testing.T) {
+	for name, limit := range map[string]Limit{"a second": {PerSecond: 256}, "a minute": {PerMinute: 256}, "both": {PerSecond: 256, PerMinute: 1000}} {
+		rb := &rotatingBucket{}
+		for i := range 256 {
+			if !allow(rb, 100, limit) {
+				t.Fatalf("256 %s: call %d was refused", name, i+1)
+			}
+		}
+		if allow(rb, 100, limit) {
+			t.Errorf("256 %s: a 257th call was allowed", name)
+		}
+	}
+}
+
+func TestZeroIsNoCap(t *testing.T) {
+	rb := &rotatingBucket{}
+	for i := range 1000 {
+		if !allow(rb, 100, Limit{}) {
+			t.Fatalf("call %d was refused", i+1)
+		}
+	}
+}
+
+func TestCheckRefusesANegativeLimit(t *testing.T) {
+	if err := defaults.Check(); err != nil {
+		t.Errorf("the defaults: %v", err)
+	}
+	if err := (Limits{}).Check(); err != nil {
+		t.Errorf("no caps: %v", err)
+	}
+	for want, l := range map[string]Limits{
+		"ratelimit.workspaces.perSecond: -1 is negative":   {Workspaces: Limit{PerSecond: -1}},
+		"ratelimit.tasks.perMinute: -2 is negative":        {Tasks: Limit{PerMinute: -2}},
+		"ratelimit.messages.perSecond: -1 is negative":     {Messages: Limit{PerSecond: -1}},
+		"ratelimit.telemetry.perMinute: -1 is negative":    {Telemetry: Limit{PerMinute: -1}},
+		"ratelimit.skillImports.perSecond: -1 is negative": {SkillImports: Limit{PerSecond: -1}},
+	} {
+		if err := l.Check(); err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %s", err, want)
+		}
 	}
 }
