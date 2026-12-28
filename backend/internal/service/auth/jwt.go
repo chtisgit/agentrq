@@ -396,9 +396,12 @@ func (s *tokenService) CreateSupervisorLaunchToken(userID, workspaceID string) (
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.mcpSecret)
 }
 
+// createMCPToken mints a token of its own every time, by its ID: two agents
+// launched in the same second are told apart by their tokens.
 func (s *tokenService) createMCPToken(userID, workspaceID, tokenType string, ttl time.Duration) (string, error) {
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        rand.Text(),
 			Subject:   userID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl)),
 		},
