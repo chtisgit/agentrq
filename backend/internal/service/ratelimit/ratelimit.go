@@ -5,6 +5,7 @@
 package ratelimit
 
 import (
+	"fmt"
 	"sync"
 	"time"
 )
@@ -17,13 +18,48 @@ type Limiter interface {
 	AllowSkillImport(userID int64) bool
 }
 
+// Limit is how many of one action an account may take; 0 is no cap.
+type Limit struct {
+	PerSecond int `yaml:"perSecond"`
+	PerMinute int `yaml:"perMinute"`
+}
+
+// Limits holds the Limit of each action, as base.yaml's ratelimit block does.
+type Limits struct {
+	Workspaces   Limit `yaml:"workspaces"`
+	Tasks        Limit `yaml:"tasks"`
+	Messages     Limit `yaml:"messages"`
+	Telemetry    Limit `yaml:"telemetry"`
+	SkillImports Limit `yaml:"skillImports"`
+}
+
+// Check refuses a negative limit.
+func (l Limits) Check() error {
+	for _, a := range []struct {
+		name string
+		Limit
+	}{
+		{"workspaces", l.Workspaces}, {"tasks", l.Tasks}, {"messages", l.Messages},
+		{"telemetry", l.Telemetry}, {"skillImports", l.SkillImports},
+	} {
+		if a.PerSecond < 0 {
+			return fmt.Errorf("ratelimit.%s.perSecond: %d is negative", a.name, a.PerSecond)
+		}
+		if a.PerMinute < 0 {
+			return fmt.Errorf("ratelimit.%s.perMinute: %d is negative", a.name, a.PerMinute)
+		}
+	}
+	return nil
+}
+
 type rotatingBucket struct {
 	LastUpdate int64
-	Buckets    [60]uint8
+	Buckets    [60]uint32
 }
 
 type limiter struct {
 	sync.Mutex
+	limits            Limits
 	workspaceRequests map[int64]*rotatingBucket
 	taskRequests      map[int64]*rotatingBucket
 	messageRequests   map[int64]*rotatingBucket
@@ -31,8 +67,9 @@ type limiter struct {
 	importRequests    map[int64]*rotatingBucket
 }
 
-func New() Limiter {
+func New(limits Limits) Limiter {
 	return &limiter{
+		limits:            limits,
 		workspaceRequests: make(map[int64]*rotatingBucket),
 		taskRequests:      make(map[int64]*rotatingBucket),
 		messageRequests:   make(map[int64]*rotatingBucket),
@@ -52,7 +89,7 @@ func (l *limiter) AllowWorkspace(userID int64) bool {
 		l.workspaceRequests[userID] = rb
 	}
 
-	return allow(rb, now, 1, 2)
+	return allow(rb, now, l.limits.Workspaces)
 }
 
 func (l *limiter) AllowTask(userID int64) bool {
@@ -66,7 +103,7 @@ func (l *limiter) AllowTask(userID int64) bool {
 		l.taskRequests[userID] = rb
 	}
 
-	return allow(rb, now, 1, 10)
+	return allow(rb, now, l.limits.Tasks)
 }
 
 func (l *limiter) AllowMessage(userID int64) bool {
@@ -80,10 +117,11 @@ func (l *limiter) AllowMessage(userID int64) bool {
 		l.messageRequests[userID] = rb
 	}
 
-	return allow(rb, now, 5, 60)
+	return allow(rb, now, l.limits.Messages)
 }
 
-// AllowTelemetry caps client-reported telemetry at 60 per rolling minute.
+// AllowTelemetry caps client-reported telemetry, by default at 60 per rolling
+// minute.
 //
 // Unlike the other buckets this guards a route whose whole job is to be called
 // from the browser on a click, so the ceiling is what stops a page — buggy or
@@ -111,11 +149,11 @@ func (l *limiter) AllowTelemetry(userID int64) bool {
 		l.telemetryRequests[userID] = rb
 	}
 
-	return allow(rb, now, 5, 60)
+	return allow(rb, now, l.limits.Telemetry)
 }
 
-// AllowSkillImport caps GitHub skill imports at one a second and five a
-// minute. Each downloads a whole repository and spends two of the server's
+// AllowSkillImport caps GitHub skill imports, by default at one a second and
+// five a minute. Each downloads a whole repository and spends two of the server's
 // sixty unauthenticated GitHub API calls an hour, which every user shares.
 func (l *limiter) AllowSkillImport(userID int64) bool {
 	l.Lock()
@@ -128,14 +166,14 @@ func (l *limiter) AllowSkillImport(userID int64) bool {
 		l.importRequests[userID] = rb
 	}
 
-	return allow(rb, now, 1, 5)
+	return allow(rb, now, l.limits.SkillImports)
 }
 
-func allow(rb *rotatingBucket, now int64, maxSec int, maxMin int) bool {
+func allow(rb *rotatingBucket, now int64, limit Limit) bool {
 	// Calculate difference and clear stale buckets
 	diff := now - rb.LastUpdate
 	if diff >= 60 {
-		rb.Buckets = [60]uint8{}
+		rb.Buckets = [60]uint32{}
 	} else if diff > 0 {
 		for t := rb.LastUpdate + 1; t <= now; t++ {
 			rb.Buckets[t%60] = 0
@@ -143,7 +181,7 @@ func allow(rb *rotatingBucket, now int64, maxSec int, maxMin int) bool {
 	}
 
 	// Enforce second-level limit
-	if rb.Buckets[now%60] >= uint8(maxSec) {
+	if limit.PerSecond > 0 && int(rb.Buckets[now%60]) >= limit.PerSecond {
 		return false
 	}
 
@@ -152,7 +190,7 @@ func allow(rb *rotatingBucket, now int64, maxSec int, maxMin int) bool {
 	for _, count := range rb.Buckets {
 		sum += int(count)
 	}
-	if sum >= maxMin {
+	if limit.PerMinute > 0 && sum >= limit.PerMinute {
 		return false
 	}
 
