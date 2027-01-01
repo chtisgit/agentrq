@@ -514,6 +514,9 @@ func (s *tokenService) createMCPToken(userID string, by Member, workspaceID, tok
 func (s *tokenService) mcpClaims(userID, workspaceID, tokenType string, ttl time.Duration) Claims {
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
+			// The server tells agents apart by their tokens, and two launches
+			// in the same second are alike in everything else.
+			ID:        rand.Text(),
 			Subject:   userID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl)),
 		},

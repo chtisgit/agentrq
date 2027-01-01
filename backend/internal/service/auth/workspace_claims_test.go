@@ -211,3 +211,30 @@ func TestEveryAuthorizationCodeHasItsOwnID(t *testing.T) {
 		seen[claims.ID] = true
 	}
 }
+
+// The server tells agents apart by their tokens, so two launches in the same
+// second must not get the same one. A token minted without an ID still works.
+func TestEveryLaunchTokenIsItsOwn(t *testing.T) {
+	svc := NewTokenService(TokenConfig{APISecret: "a", MCPSecret: "m"}).(*tokenService)
+	for name, mint := range map[string]func() (string, error){
+		"a launch":         func() (string, error) { return svc.CreateLaunchToken("u", wsA, 0) },
+		"a person's token": func() (string, error) { return svc.CreateMCPToken("u", "", wsA, "access") },
+	} {
+		seen := map[string]bool{}
+		for range 3 {
+			token, err := mint()
+			if err != nil || seen[token] {
+				t.Fatalf("%s: minted %q (%v), want a new token", name, token, err)
+			}
+			seen[token] = true
+			if claims, err := svc.ValidateToken(token); err != nil || claims.ID == "" {
+				t.Fatalf("%s: ValidateToken = %+v, %v; want an ID", name, claims, err)
+			}
+		}
+	}
+
+	older := sign(t, svc.mcpSecret, jwt.MapClaims{"sub": "u", "aud": []string{wsA, "access"}, "wid": wsA})
+	if _, err := svc.ValidateToken(older); err != nil {
+		t.Errorf("a token without an ID: %v", err)
+	}
+}
